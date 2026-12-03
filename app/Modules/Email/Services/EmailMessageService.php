@@ -255,4 +255,14 @@ class EmailMessageService extends ToTgMessageService
     {
         //
     }
+
+    /**
+     * Email messages are persisted in the dedicated inbox, not forwarded to Telegram.
+     *
+     * @return void
+     */
+    protected function sendMessage(): void
+    {
+        //
+    }
 }
