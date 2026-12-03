@@ -16,7 +16,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="TG Support" />
 
-    <title>Чаты — Admin</title>
+    <title>{{ request()->routeIs('admin.email-inbox') ? 'Почта' : 'Чаты' }} — Admin</title>
 
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @livewireStyles

@@ -121,6 +121,10 @@
         const thread = document.getElementById('chat-thread');
         if (thread) thread.scrollTop = thread.scrollHeight;
     })"
+    x-on:focus-chat-message.window="$nextTick(() => {
+        const target = document.getElementById('message-' + $event.detail.id);
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    })"
 >
 
     {{-- ── Lightbox overlay ──────────────────────────────────────────────────── --}}
@@ -206,6 +210,21 @@
             </div>
         </div>
 
+        {{-- Separate inboxes: normal support conversations and Email. --}}
+        <nav class="flex shrink-0 rounded-lg bg-sidebar-active p-1" aria-label="Разделы обращений">
+            <a href="{{ route('admin.chats') }}" wire:navigate
+               class="flex-1 rounded-md px-3 py-2 text-center text-sm font-medium transition {{ $inboxType === 'chats' ? 'bg-accent text-white' : 'text-text-sidebar-secondary hover:text-text-sidebar' }}">Чаты</a>
+            <a href="{{ route('admin.email-inbox') }}" wire:navigate
+               class="flex-1 rounded-md px-3 py-2 text-center text-sm font-medium transition {{ $inboxType === 'email' ? 'bg-accent text-white' : 'text-text-sidebar-secondary hover:text-text-sidebar' }}">Почта</a>
+        </nav>
+
+        <label class="relative block shrink-0">
+            <span class="sr-only">Поиск по обращениям</span>
+            <input type="search" wire:model.live.debounce.400ms="search"
+                   placeholder="Поиск по имени, тексту обращения…"
+                   class="w-full rounded-lg border border-border-sidebar bg-bg-primary px-3 py-2 text-sm text-text-primary placeholder:text-text-sidebar-secondary focus:border-accent focus:outline-none" />
+        </label>
+
         {{-- Filter tabs: pill-style. Active = bg-accent text-white rounded-md 13/600 --}}
         {{-- Design: node YYO8P — gap 4; BitoF active pill bg-accent; others transparent text-sidebar-secondary --}}
         <div class="flex shrink-0" style="gap:4px;">
@@ -282,6 +301,10 @@
                 const file = $event.dataTransfer?.files?.[0];
                 if (file) { $wire.upload('attachment', file); }
             "
+            x-on:paste="
+                const files = Array.from($event.clipboardData?.files || []);
+                if (files.length) { $event.preventDefault(); $wire.upload('attachment', files[0]); }
+            "
         @endif
     >
         {{-- Preloader — shown while a chat is being opened (selectChat round-trip) --}}
@@ -340,7 +363,7 @@
                         $hdrColors = ['#6366F1','#E85D75','#34C759','#F5A623','#06B6D4','#10B981','#8B5CF6','#EF4444'];
                         $hdrIdx = abs(crc32((string) $activeBotUser->chat_id)) % 8;
                         $hdrColor = $hdrColors[$hdrIdx];
-                        $hdrDisplayName = $activeBotUser->display_name ?? (string) $activeBotUser->chat_id;
+                        $hdrDisplayName = $activeBotUser->custom_name ?: ($activeBotUser->display_name ?? (string) $activeBotUser->chat_id);
                         $hdrInitials = strtoupper(substr($hdrDisplayName, 0, 2));
                         $hdrHandle = $activeBotUser->username;
                         $platformLabel = match ($activeBotUser->platform) {
@@ -348,6 +371,7 @@
                             'vk'       => 'VK',
                             'max'      => 'Max',
                             'ok'       => 'Одноклассники',
+                            'email'    => 'Email',
                             default    => ucfirst($activeBotUser->platform),
                         };
                     @endphp
@@ -483,6 +507,34 @@
                 </div>
             </div>
 
+            {{-- Search the complete history of the open conversation. --}}
+            <div class="shrink-0 border-b border-border-light bg-bg-primary px-4 py-2">
+                <label class="block">
+                    <span class="sr-only">Поиск по сообщениям в этом обращении</span>
+                    <input type="search" wire:model.live.debounce.400ms="messageSearch"
+                           placeholder="Найти слово в этом обращении…"
+                           class="w-full rounded-lg border border-border-light bg-bg-secondary px-3 py-2 text-sm text-text-primary placeholder:text-text-secondary focus:border-accent focus:outline-none" />
+                </label>
+                @if($messageSearchResults->isNotEmpty())
+                    <div class="mt-2 max-h-40 overflow-y-auto rounded-lg border border-border-light bg-bg-primary">
+                        @foreach($messageSearchResults as $result)
+                            <button type="button" wire:click="focusMessage({{ $result->id }})"
+                                    wire:key="message-search-{{ $result->id }}"
+                                    class="block w-full border-b border-border-light px-3 py-2 text-left text-xs text-text-primary hover:bg-bg-secondary">
+                                <span class="mr-2 text-text-secondary">{{ $result->created_at?->format('d.m.Y H:i') }}</span>
+                                {{ \Illuminate\Support\Str::limit($result->text ?? $result->externalMessage?->text ?? 'Вложение', 160) }}
+                            </button>
+                        @endforeach
+                        @if($hasMoreMessageSearchResults)
+                            <button type="button" wire:click="loadMoreMessageSearchResults" wire:loading.attr="disabled"
+                                    class="block w-full px-3 py-2 text-center text-xs font-medium text-accent hover:bg-bg-secondary">Показать ещё</button>
+                        @endif
+                    </div>
+                @elseif(trim($messageSearch) !== '')
+                    <p class="mt-2 text-xs text-text-secondary">Совпадений не найдено</p>
+                @endif
+            </div>
+
             {{-- Message thread --}}
             {{-- Design: node bCcH9 — bg-secondary, padding [24,32], gap 16, bottom-stacked via inner mt-auto, fill_container --}}
             <div
@@ -561,7 +613,7 @@
                     @if($isOutgoing)
                         {{-- Outgoing: right-aligned with small manager avatar, bg-accent (#4F6EF7), white text, cornerRadius [16,16,4,16] --}}
                         {{-- Design: node uduZU / Bubble Out — mirrors the incoming layout (bubble + 32×32 avatar) --}}
-                        <div class="flex items-end w-full" style="gap:10px; justify-content:flex-end;">
+                        <div id="message-{{ $message->id }}" class="flex items-end w-full" style="gap:10px; justify-content:flex-end;">
                             {{-- Bubble --}}
                             <div class="flex flex-col" style="border-radius:16px 16px 4px 16px; background:#4F6EF7; padding:10px 14px; gap:4px; max-width:70%;">
                                 @if($message->attachments->isNotEmpty())
@@ -634,7 +686,7 @@
                     @else
                         {{-- Incoming: left-aligned with small avatar, bg-primary / bg-input bubble, cornerRadius [16,16,16,4] --}}
                         {{-- Design: node HGFji / Bubble In -- avatar 32×32 ellipse + bubble --}}
-                        <div class="flex items-end w-full" style="gap:10px;">
+                        <div id="message-{{ $message->id }}" class="flex items-end w-full" style="gap:10px;">
                             {{-- Small avatar — photo or initials (mirrors the header) --}}
                             @if($activeBotUser->avatar_path)
                                 <img
@@ -940,6 +992,26 @@
                 </button>
             </div>
 
+            {{-- Operator-only profile fields from the earlier contact-profile work. --}}
+            <form wire:submit.prevent="saveSupportProfile" class="rounded-xl border border-border-light bg-bg-secondary p-3 flex flex-col gap-3">
+                <div class="text-sm font-semibold text-text-primary">Карточка сотрудника</div>
+                <label class="text-xs text-text-secondary">Имя для операторов
+                    <input type="text" wire:model="supportCustomName" maxlength="150" placeholder="Например: Анна — регистратура" class="mt-1 w-full rounded-lg border border-border-light bg-bg-primary p-2 text-sm text-text-primary" />
+                    @error('supportCustomName') <span class="text-red-400">{{ $message }}</span> @enderror
+                </label>
+                <div class="text-xs text-text-secondary">Имя в мессенджере: {{ $activeBotUser->display_name ?? 'не указано' }}</div>
+                <label class="text-xs text-text-secondary">Теги через запятую
+                    <input type="text" wire:model="supportTagsInput" maxlength="500" placeholder="Регистратура, Принтер, Срочно" class="mt-1 w-full rounded-lg border border-border-light bg-bg-primary p-2 text-sm text-text-primary" />
+                    @error('supportTagsInput') <span class="text-red-400">{{ $message }}</span> @enderror
+                </label>
+                <label class="text-xs text-text-secondary">Внутренняя заметка
+                    <textarea wire:model="supportInternalNote" maxlength="3000" rows="3" placeholder="Кабинет, оборудование, особенности обращения" class="mt-1 w-full rounded-lg border border-border-light bg-bg-primary p-2 text-sm text-text-primary"></textarea>
+                    @error('supportInternalNote') <span class="text-red-400">{{ $message }}</span> @enderror
+                </label>
+                <button type="submit" class="rounded-lg px-3 py-2 text-sm font-semibold text-white" style="background:#4F6EF7;">Сохранить карточку</button>
+                <span x-data="{saved:false}" x-on:support-profile-saved.window="saved=true;setTimeout(()=>saved=false,2500)" x-show="saved" x-cloak class="text-xs text-green-500">Сохранено</span>
+            </form>
+
             {{-- Profile section --}}
             {{-- Design: node KAbQg — vertical, gap 14, align center --}}
             <div class="flex flex-col items-center" style="gap:14px;">
@@ -949,7 +1021,7 @@
                     $rpColors = ['#6366F1','#E85D75','#34C759','#F5A623','#06B6D4','#10B981','#8B5CF6','#EF4444'];
                     $rpIdx = abs(crc32((string) $activeBotUser->chat_id)) % 8;
                     $rpColor = $rpColors[$rpIdx];
-                    $rpDisplayName = $activeBotUser->display_name ?? (string) $activeBotUser->chat_id;
+                    $rpDisplayName = $activeBotUser->custom_name ?: ($activeBotUser->display_name ?? (string) $activeBotUser->chat_id);
                     $rpInitials = strtoupper(substr($rpDisplayName, 0, 2));
                     $rpHandle = $activeBotUser->username;
                 @endphp
@@ -981,6 +1053,7 @@
                             'vk'       => 'VK',
                             'max'      => 'Max',
                             'ok'       => 'Одноклассники',
+                            'email'    => 'Email',
                             default    => ucfirst($activeBotUser->platform),
                         };
                     @endphp

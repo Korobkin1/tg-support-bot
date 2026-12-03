@@ -7,23 +7,17 @@ use App\Modules\Ai\Jobs\SendAiDraftJob;
 use App\Modules\Ai\Jobs\SendAiReplyJob;
 use App\Modules\Ai\Services\ShouldAiReply;
 use App\Modules\Email\DTOs\EmailUpdateDto;
-use App\Modules\Telegram\DTOs\TGTextMessageDto;
-use App\Modules\Telegram\Jobs\SendEmailTelegramMessageJob;
 use App\Modules\Telegram\Services\ActionService\Send\ToTgMessageService;
 use App\Services\Settings\SettingsService;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Routes an incoming email into the shared support funnel, mirroring
- * {@see \App\Modules\Avito\Services\AvitoMessageService} /
- * {@see \App\Modules\Max\Services\MaxMessageService}.
+ * Persists an incoming email for the dedicated Email inbox instead of routing
+ * it through the shared Telegram support group.
  *
- * Two mutually exclusive branches, exactly as the other channels:
- *  - Telegram supergroup configured → forward into the user's forum topic;
- *    {@see SendEmailTelegramMessageJob} persists the row after the API call.
- *  - No group configured → persist directly so the admin workspace still
- *    shows the message, then consider AI.
- * Neither branch can double-write a `messages` row.
+ * Incoming mail is persisted directly and shown in the dedicated Email inbox;
+ * it is not mirrored into Telegram's support group. AI auto-reply behavior is
+ * retained when configured.
  *
  * Unlike a webhook-driven channel, there is no "event type" discriminator
  * here — {@see \App\Modules\Email\Contracts\EmailInboxReader::fetchUnseen()}
@@ -40,8 +34,8 @@ use Illuminate\Support\Facades\Log;
  * is instead tracked on {@see self::$succeeded} and read via
  * {@see self::handledSuccessfully()} after the call.
  *
- * Incoming email supports at most one attachment, forwarded as a Telegram
- * photo/document by {@see self::sendMessage()} — see `EmailUpdateDto::$attachments`.
+ * Incoming email supports at most one stored attachment — see
+ * `EmailUpdateDto::$attachments`.
  * The base class's per-media-type hooks (sendPhoto/sendDocument/...) are
  * intentional no-ops here (see the class-level note on each): IMAP has no
  * "message type" discriminator the way a webhook payload does.
@@ -88,13 +82,8 @@ class EmailMessageService extends ToTgMessageService
                 $this->update->subject,
             );
 
-            if (!empty((string) app(SettingsService::class)->get('telegram.group_id'))) {
-                $this->sendMessage();
-
-                return;
-            }
-
-            // Group-OFF path: persist directly so the admin workspace shows it.
+            // Email is handled in its own admin inbox. Do not mirror inbound
+            // mail into the Telegram forum, where it would be mixed with chats.
             $this->persistIncomingEmailMessage();
             $this->maybeDispatchAi($this->update->displayText());
         } catch (\Throwable $e) {
@@ -114,68 +103,6 @@ class EmailMessageService extends ToTgMessageService
     public function handledSuccessfully(): bool
     {
         return $this->succeeded;
-    }
-
-    /**
-     * Forward the message into the Telegram forum topic.
-     *
-     * @return void
-     */
-    protected function sendMessage(): void
-    {
-        $text = $this->update->displayText();
-        $escapedText = $this->escapeForTelegramHtml($text);
-        $attachment = $this->update->attachments[0] ?? null;
-
-        $dto = TGTextMessageDto::from($attachment !== null ? [
-            // An attachment goes out as a photo/document with the text as its
-            // caption — Telegram has no "text + separate file" single call, and
-            // this mirrors how MaxMessageService forwards incoming Max media.
-            'methodQuery' => str_starts_with($attachment['mime'], 'image/') ? 'sendPhoto' : 'sendDocument',
-            'chat_id' => (string) app(SettingsService::class)->get('telegram.group_id'),
-            'message_thread_id' => $this->botUser->topic_id,
-            'caption' => $escapedText !== '' ? $escapedText : null,
-            'uploaded_file_path' => $attachment['path'],
-        ] : [
-            'methodQuery' => 'sendMessage',
-            'chat_id' => (string) app(SettingsService::class)->get('telegram.group_id'),
-            'message_thread_id' => $this->botUser->topic_id,
-            // Telegram's parse_mode=html (TGTextMessageDto's default) treats
-            // an unescaped '<'/'>'/'&' as markup. A plain-text email body is
-            // never *meant* to carry HTML, but a mail client's own "On ... X
-            // <address> wrote:" reply-quote header routinely contains a bare
-            // '<address' — Telegram then rejects the whole send with 400
-            // "can't parse entities", and since that failure doesn't throw,
-            // it was silently swallowed: the email got marked seen and the
-            // reply vanished, never reaching Telegram or the messages table.
-            'text' => $escapedText,
-        ]);
-
-        SendEmailTelegramMessageJob::dispatch(
-            $this->botUser->id,
-            // Queue-safe copy — see EmailUpdateDto::withoutProviderRef(): the
-            // full DTO's providerRef (raw IMAP message) breaks queue payload
-            // serialization for emails with an attachment.
-            $this->update->withoutProviderRef(),
-            $dto,
-        );
-
-        $this->maybeDispatchAi($text);
-    }
-
-    /**
-     * Escape the characters Telegram's parse_mode=html requires escaped in
-     * plain text ('<', '>', '&') — deliberately NOT quotes: Telegram only
-     * recognizes &lt;/&gt;/&amp; in message text, so encoding quotes would
-     * surface as a literal "&quot;" instead of being decoded back.
-     *
-     * @param string $text
-     *
-     * @return string
-     */
-    private function escapeForTelegramHtml(string $text): string
-    {
-        return htmlspecialchars($text, ENT_NOQUOTES, 'UTF-8');
     }
 
     /**
@@ -201,8 +128,7 @@ class EmailMessageService extends ToTgMessageService
      * Persist an incoming email directly to the `messages` table without
      * routing it through the Telegram supergroup.
      *
-     * Called only when no `telegram.group_id` is configured; the group-ON
-     * path persists via {@see SendEmailTelegramMessageJob::saveMessage()} instead.
+     * Called for every inbound email so it remains isolated in the Email inbox.
      *
      * @return void
      */
@@ -271,9 +197,7 @@ class EmailMessageService extends ToTgMessageService
     }
 
     /**
-     * Never reached: an incoming email's (single) attachment is forwarded by
-     * {@see self::sendMessage()} directly — via `EmailUpdateDto::$attachments`
-     * rather than the base class's per-media-type dispatch, since IMAP has no
+     * The base class's per-media-type dispatch is not used for IMAP because it has no
      * "message type" the way a webhook payload does; this hook only exists to
      * satisfy the abstract base class.
      *

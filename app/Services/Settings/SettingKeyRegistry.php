@@ -33,6 +33,18 @@ class SettingKeyRegistry
             'is_secret' => false,
         ],
 
+        /** Admin-wide notification audio path on the private local disk. */
+        'notifications.sound_path' => [
+            'type' => 'string',
+            'config' => null,
+            'is_secret' => false,
+        ],
+        'notifications.sound_name' => [
+            'type' => 'string',
+            'config' => null,
+            'is_secret' => false,
+        ],
+
         /** Telegram (main bot) */
         'telegram.token' => [
             'type' => 'string',

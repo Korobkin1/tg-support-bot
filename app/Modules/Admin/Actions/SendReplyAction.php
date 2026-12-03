@@ -80,7 +80,9 @@ class SendReplyAction
             default => self::sendExternalReply($botUser, $text),
         };
 
-        self::maybeMirrorToGroup($botUser, $text, $file);
+        if ($botUser->platform !== 'email') {
+            self::maybeMirrorToGroup($botUser, $text, $file);
+        }
     }
 
     /**

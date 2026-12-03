@@ -167,6 +167,29 @@
                 </div>
 
             </div>
+
+            @if(auth()->user()?->isAdmin())
+                <div class="mt-5 border-t border-border-light pt-5">
+                    <p class="text-sm font-medium text-text-primary">Файл звукового сигнала</p>
+                    <p class="mt-1 text-xs text-text-secondary">Аудиофайл хранится на сервере и используется у операторов. Форматы MP3, WAV, OGG или M4A, до 5 МБ.</p>
+                    @if($notificationSoundName !== '')
+                        <p class="mt-2 text-xs text-text-secondary">Сейчас: {{ $notificationSoundName }}</p>
+                    @else
+                        <p class="mt-2 text-xs text-text-secondary">Используется встроенный сигнал.</p>
+                    @endif
+                    <div class="mt-3 flex flex-wrap items-center gap-3">
+                        <input type="file" wire:model="notificationSoundUpload" accept="audio/*"
+                               class="block max-w-full text-sm text-text-secondary file:mr-3 file:rounded-lg file:border-0 file:bg-bg-secondary file:px-3 file:py-2 file:text-sm file:font-medium file:text-text-primary" />
+                        <button type="button" wire:click="saveNotificationSound" wire:loading.attr="disabled" wire:target="saveNotificationSound,notificationSoundUpload"
+                                class="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Загрузить звук</button>
+                        @if($notificationSoundName !== '')
+                            <button type="button" wire:click="clearNotificationSound" class="rounded-lg border border-border-light px-4 py-2 text-sm font-medium text-text-secondary">Вернуть встроенный</button>
+                        @endif
+                    </div>
+                    <div wire:loading wire:target="notificationSoundUpload,saveNotificationSound" class="mt-2 text-xs text-text-secondary">Загрузка…</div>
+                    @error('notificationSoundUpload') <p class="mt-2 text-xs text-red-500">{{ $message }}</p> @enderror
+                </div>
+            @endif
         </div>
     </x-admin.card>
 

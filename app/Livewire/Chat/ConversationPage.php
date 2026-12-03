@@ -43,6 +43,26 @@ class ConversationPage extends Component
 
     public string $search = '';
 
+    /** Current inbox: ordinary support conversations or the dedicated email inbox. */
+    #[Locked]
+    public string $inboxType = 'chats';
+
+    /** Search term used to find messages inside the selected conversation. */
+    public string $messageSearch = '';
+
+    /** @var Collection<int, Message> */
+    public Collection $messageSearchResults;
+
+    public bool $hasMoreMessageSearchResults = false;
+
+    private int $messageSearchOffset = 0;
+
+    public string $supportCustomName = '';
+
+    public string $supportInternalNote = '';
+
+    public string $supportTagsInput = '';
+
     public string $statusFilter = 'all';
 
     public ?int $activeBotUserId = null;
@@ -124,6 +144,8 @@ class ConversationPage extends Component
         $this->dialogList = collect();
         $this->chatMessages = collect();
         $this->pendingAiDrafts = collect();
+        $this->messageSearchResults = collect();
+        $this->inboxType = request()->routeIs('admin.email-inbox') ? 'email' : 'chats';
         $this->lastSeenMessageId = (int) Message::max('id');
         $this->loadDialogList();
     }
@@ -169,10 +191,24 @@ class ConversationPage extends Component
                 . 'AND (bot_users.manager_last_read_at IS NULL '
                 . 'OR m.created_at > bot_users.manager_last_read_at)) AS unread_count'
             )
-            ->when(
-                $this->search !== '',
-                fn ($q) => $q->where('chat_id', 'like', '%' . $this->search . '%')
-            )
+            ->where('platform', $this->inboxType === 'email' ? '=' : '!=', 'email')
+            ->when($this->search !== '', function ($q): void {
+                $term = mb_strtolower(trim($this->search));
+                $pattern = '%' . $term . '%';
+
+                $q->where(function ($query) use ($pattern): void {
+                    $query->whereRaw('LOWER(chat_id) LIKE ?', [$pattern])
+                        ->orWhereRaw('LOWER(COALESCE(display_name, \'\')) LIKE ?', [$pattern])
+                        ->orWhereRaw('LOWER(COALESCE(custom_name, \'\')) LIKE ?', [$pattern])
+                        ->orWhereRaw('LOWER(COALESCE(username, \'\')) LIKE ?', [$pattern])
+                        ->orWhereIn('id', Message::query()
+                            ->select('bot_user_id')
+                            ->where(function ($messages) use ($pattern): void {
+                                $messages->whereRaw('LOWER(COALESCE(text, \'\')) LIKE ?', [$pattern])
+                                    ->orWhereHas('externalMessage', fn ($external) => $external->whereRaw('LOWER(COALESCE(text, \'\')) LIKE ?', [$pattern]));
+                            }));
+                });
+            })
             ->when($this->statusFilter === 'open', fn ($q) => $q->where('is_closed', false))
             ->when($this->statusFilter === 'closed', fn ($q) => $q->where('is_closed', true))
             ->orderByRaw(
@@ -277,6 +313,51 @@ class ConversationPage extends Component
         $this->loadDialogList();
     }
 
+    public function updatedMessageSearch(): void
+    {
+        $term = trim($this->messageSearch);
+        $this->messageSearchOffset = 0;
+        $this->messageSearchResults = collect();
+        $this->hasMoreMessageSearchResults = false;
+
+        if ($term !== '' && $this->activeBotUserId) {
+            $this->fetchMessageSearchResults($term, false);
+        }
+    }
+
+    public function loadMoreMessageSearchResults(): void
+    {
+        $term = trim($this->messageSearch);
+
+        if ($term !== '' && $this->activeBotUserId && $this->hasMoreMessageSearchResults) {
+            $this->fetchMessageSearchResults($term, true);
+        }
+    }
+
+    private function fetchMessageSearchResults(string $term, bool $append): void
+    {
+        $pattern = '%' . mb_strtolower($term) . '%';
+        $batch = Message::query()
+            ->where('bot_user_id', $this->activeBotUserId)
+            ->where(function ($messages) use ($pattern): void {
+                $messages->whereRaw('LOWER(COALESCE(text, \'\')) LIKE ?', [$pattern])
+                    ->orWhereHas('externalMessage', fn ($external) => $external->whereRaw('LOWER(COALESCE(text, \'\')) LIKE ?', [$pattern]));
+            })
+            ->with('externalMessage')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->offset($this->messageSearchOffset)
+            ->limit(51)
+            ->get(['id', 'created_at', 'text', 'message_type']);
+
+        $this->hasMoreMessageSearchResults = $batch->count() > 50;
+        $batch = $batch->take(50);
+        $this->messageSearchOffset += $batch->count();
+        $this->messageSearchResults = $append
+            ? $this->messageSearchResults->concat($batch)->values()
+            : $batch;
+    }
+
     /**
      * Triggered when the status-filter tab changes.
      *
@@ -305,12 +386,26 @@ class ConversationPage extends Component
             $this->activeBotUserId = null;
             $this->activeBotUser = null;
             $this->chatMessages = collect();
+            $this->messageSearchResults = collect();
 
             return;
         }
 
+        $user = BotUser::with(['externalUser'])->find($botUserId);
+        if ($user === null || (($this->inboxType === 'email') !== ($user->platform === 'email'))) {
+            $this->activeBotUserId = null;
+            $this->activeBotUser = null;
+            $this->chatMessages = collect();
+            $this->messageSearchResults = collect();
+            return;
+        }
+
         $this->activeBotUserId = $botUserId;
-        $this->activeBotUser = BotUser::with(['externalUser'])->find($botUserId);
+        $this->activeBotUser = $user;
+        $this->supportCustomName = (string) ($this->activeBotUser?->custom_name ?? '');
+        $this->supportInternalNote = (string) ($this->activeBotUser?->internal_note ?? '');
+        $this->supportTagsInput = implode(', ', $this->activeBotUser?->support_tags ?? []);
+        $this->updatedMessageSearch();
 
         if ($this->activeBotUser) {
             $this->markConversationRead($this->activeBotUser);
@@ -422,14 +517,15 @@ class ConversationPage extends Component
             ->join('bot_users', 'bot_users.id', '=', 'messages.bot_user_id')
             ->where('messages.message_type', 'incoming')
             ->where('messages.id', '>', $this->lastSeenMessageId)
-            ->where('bot_users.is_banned', false);
+            ->where('bot_users.is_banned', false)
+            ->where('bot_users.platform', $this->inboxType === 'email' ? '=' : '!=', 'email');
 
         if ($this->activeBotUserId !== null) {
             $query->where('messages.bot_user_id', '!=', $this->activeBotUserId);
         }
 
         $fresh = $query->orderBy('messages.id')
-            ->get(['messages.id', 'messages.text', 'messages.bot_user_id']);
+            ->get(['messages.id', 'messages.text', 'messages.bot_user_id', 'bot_users.platform']);
 
         $this->lastSeenMessageId = max($this->lastSeenMessageId, (int) Message::max('id'));
 
@@ -452,8 +548,10 @@ class ConversationPage extends Component
         $this->dispatch(
             'new-incoming-messages',
             count: $count,
-            title: $count > 1 ? "Новые сообщения ({$count})" : 'Новое сообщение',
-            body: "Чат {$chatId}: {$preview}",
+            title: $this->inboxType === 'email'
+                ? ($count > 1 ? "Новые письма ({$count})" : 'Новое письмо')
+                : ($count > 1 ? "Новые сообщения ({$count})" : 'Новое сообщение'),
+            body: ($this->inboxType === 'email' ? 'Почта' : 'Чат') . " {$chatId}: {$preview}",
         );
     }
 
@@ -529,6 +627,83 @@ class ConversationPage extends Component
             ->values();
 
         $this->chatMessages = $older->concat($this->chatMessages)->values();
+    }
+
+    /** Load a window around a search hit and scroll to it in the thread. */
+    public function focusMessage(int $messageId): void
+    {
+        if (! $this->activeBotUserId) {
+            return;
+        }
+
+        $target = Message::query()
+            ->where('bot_user_id', $this->activeBotUserId)
+            ->findOrFail($messageId);
+
+        $older = Message::query()
+            ->where('bot_user_id', $this->activeBotUserId)
+            ->with(['externalMessage', 'attachments', 'sender'])
+            ->where(function ($query) use ($target): void {
+                $query->where('created_at', '<', $target->created_at)
+                    ->orWhere(function ($sameTime) use ($target): void {
+                        $sameTime->where('created_at', $target->created_at)->where('id', '<=', $target->id);
+                    });
+            })
+            ->orderByDesc('created_at')->orderByDesc('id')
+            ->limit(26)->get();
+
+        $olderHasMore = $older->count() > 25;
+        $older = $older->take(25)->reverse()->values();
+
+        $newer = Message::query()
+            ->where('bot_user_id', $this->activeBotUserId)
+            ->with(['externalMessage', 'attachments', 'sender'])
+            ->where(function ($query) use ($target): void {
+                $query->where('created_at', '>', $target->created_at)
+                    ->orWhere(function ($sameTime) use ($target): void {
+                        $sameTime->where('created_at', $target->created_at)->where('id', '>', $target->id);
+                    });
+            })
+            ->orderBy('created_at')->orderBy('id')->limit(24)->get();
+
+        $this->chatMessages = $older->concat($newer)->values();
+        $this->hasMoreMessages = $olderHasMore;
+        $this->dispatch('focus-chat-message', id: $messageId);
+    }
+
+    /** Save operator-only contact fields carried over from PR #250. */
+    public function saveSupportProfile(): void
+    {
+        if (! $this->activeBotUserId) {
+            return;
+        }
+
+        $this->validate([
+            'supportCustomName' => 'nullable|string|max:150',
+            'supportInternalNote' => 'nullable|string|max:3000',
+            'supportTagsInput' => 'nullable|string|max:500',
+        ]);
+
+        $tags = array_values(array_unique(array_filter(array_map(
+            static fn (string $value): string => trim($value),
+            explode(',', $this->supportTagsInput)
+        ))));
+
+        if (count($tags) > 12 || collect($tags)->contains(fn (string $tag): bool => mb_strlen($tag) > 40)) {
+            $this->addError('supportTagsInput', 'До 12 тегов, не более 40 символов каждый.');
+            return;
+        }
+
+        $user = BotUser::findOrFail($this->activeBotUserId);
+        $user->update([
+            'custom_name' => trim($this->supportCustomName) ?: null,
+            'internal_note' => trim($this->supportInternalNote) ?: null,
+            'support_tags' => $tags,
+        ]);
+
+        $this->activeBotUser = $user->fresh(['externalUser']);
+        $this->loadDialogList();
+        $this->dispatch('support-profile-saved');
     }
 
     /**
@@ -622,7 +797,7 @@ class ConversationPage extends Component
      */
     public function supportsAttachments(): bool
     {
-        return in_array($this->activeBotUser?->platform, ['telegram', 'vk', 'max', 'ok'], true);
+        return in_array($this->activeBotUser?->platform, ['telegram', 'vk', 'max', 'ok', 'email'], true);
     }
 
     /**

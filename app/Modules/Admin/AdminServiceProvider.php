@@ -24,6 +24,7 @@ use App\Livewire\Settings\TeamMemberEditPage;
 use App\Livewire\Settings\TeamPage;
 use App\Modules\Admin\Controllers\BotUserAvatarController;
 use App\Modules\Admin\Controllers\ChatAttachmentController;
+use App\Modules\Admin\Controllers\NotificationSoundController;
 use App\Modules\Admin\Controllers\PwaController;
 use App\Modules\Admin\Controllers\UserAvatarController;
 use App\Modules\Admin\Middleware\EnsureSettingsAccess;
@@ -68,6 +69,10 @@ class AdminServiceProvider extends ServiceProvider
             ->get('/admin/chats', ConversationPage::class)
             ->name('admin.chats');
 
+        Route::middleware(['web', 'auth'])
+            ->get('/admin/email-inbox', ConversationPage::class)
+            ->name('admin.email-inbox');
+
         Route::middleware(['web'])
             ->get('/admin/manifest.webmanifest', [PwaController::class, 'manifest'])
             ->name('admin.pwa.manifest');
@@ -79,6 +84,10 @@ class AdminServiceProvider extends ServiceProvider
             ->get('/admin/chat-attachments/{attachment}', [ChatAttachmentController::class, 'show'])
             ->name('admin.chat-attachment')
             ->where('attachment', '[0-9]+');
+
+        Route::middleware(['web', 'auth'])
+            ->get('/admin/notification-sound', NotificationSoundController::class)
+            ->name('admin.notification-sound');
 
         Route::middleware(['web', 'auth'])
             ->get('/admin/bot-user-avatars/{botUser}', [BotUserAvatarController::class, 'show'])
