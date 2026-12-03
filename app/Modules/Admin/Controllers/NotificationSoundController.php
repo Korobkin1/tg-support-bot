@@ -12,13 +12,24 @@ class NotificationSoundController
 {
     public function __invoke(SettingsService $settings): Response
     {
-        if (request()->user()?->notification_sound !== 'shared') {
-            return redirect()->to(asset('sounds/notification.wav'));
-        }
+        $user = request()->user();
+        $choice = $user?->notification_sound ?? 'shared';
 
-        $path = (string) ($settings->get('notifications.sound_path') ?? '');
+        if ($choice === 'personal') {
+            $path = (string) ($user?->notification_sound_path ?? '');
+            $prefix = 'notification-sounds/users/' . $user->id . '/';
+            $filename = str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : '';
 
-        if (! preg_match('/^notification-sounds\/[A-Za-z0-9._-]+$/', $path) || ! Storage::disk('local')->exists($path)) {
+            if ($filename === '' || ! preg_match('/^[A-Za-z0-9._-]+$/', $filename) || ! Storage::disk('local')->exists($path)) {
+                return redirect()->to(asset('sounds/notification.wav'));
+            }
+        } elseif ($choice === 'shared') {
+            $path = (string) ($settings->get('notifications.sound_path') ?? '');
+
+            if (! preg_match('/^notification-sounds\/[A-Za-z0-9._-]+$/', $path) || ! Storage::disk('local')->exists($path)) {
+                return redirect()->to(asset('sounds/notification.wav'));
+            }
+        } else {
             return redirect()->to(asset('sounds/notification.wav'));
         }
 

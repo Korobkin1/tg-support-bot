@@ -50,9 +50,14 @@ class GeneralSettingsPage extends Component
     /** @var \Livewire\Features\SupportFileUploads\TemporaryUploadedFile|null */
     public $notificationSoundUpload = null;
 
+    /** @var \Livewire\Features\SupportFileUploads\TemporaryUploadedFile|null */
+    public $personalNotificationSoundUpload = null;
+
     public string $notificationSoundName = '';
 
-    /** @var string Per-user notification sound choice: shared server file or built-in sound. */
+    public string $personalNotificationSoundName = '';
+
+    /** @var string Per-user notification sound choice: personal, shared, or built-in. */
     public string $notificationSoundChoice = 'shared';
 
     /**
@@ -64,23 +69,94 @@ class GeneralSettingsPage extends Component
         $this->group_id = (string) ($settings->get('telegram.group_id') ?? '');
         $this->vapidPublicKey = (string) ($settings->get('webpush.vapid_public_key') ?? '');
         $this->notificationSoundName = (string) ($settings->get('notifications.sound_name') ?? '');
-        $this->notificationSoundChoice = Auth::user()?->notification_sound === 'builtin' ? 'builtin' : 'shared';
+        $user = Auth::user();
+        $this->personalNotificationSoundName = (string) ($user?->notification_sound_name ?? '');
+        $this->notificationSoundChoice = in_array($user?->notification_sound, ['builtin', 'personal'], true)
+            ? $user->notification_sound
+            : 'shared';
     }
 
     /** Save the current operator's sound choice without changing other users' preference. */
     public function setNotificationSoundChoice(string $choice): void
     {
-        if (! in_array($choice, ['shared', 'builtin'], true)) {
+        if (! in_array($choice, ['shared', 'builtin', 'personal'], true)) {
             return;
         }
 
         $user = Auth::user();
-        if ($user === null) {
+        if ($user === null || ($choice === 'personal' && empty($user->notification_sound_path))) {
             return;
         }
 
         $user->forceFill(['notification_sound' => $choice])->save();
         $this->notificationSoundChoice = $choice;
+    }
+
+    /** Store a notification sound privately for the signed-in operator. */
+    public function savePersonalNotificationSound(): void
+    {
+        $user = Auth::user();
+        if ($user === null) {
+            return;
+        }
+
+        $this->validate([
+            'personalNotificationSoundUpload' => ['required', 'file', 'mimes:mp3,wav,ogg,m4a', 'max:5120'],
+        ]);
+
+        $directory = 'notification-sounds/users/' . $user->id;
+        $filename = Str::uuid() . '.' . ($this->personalNotificationSoundUpload->guessExtension() ?: 'mp3');
+        $path = $this->personalNotificationSoundUpload->storeAs($directory, $filename, 'local');
+
+        if ($path === false) {
+            $this->addError('personalNotificationSoundUpload', 'Не удалось сохранить аудиофайл.');
+
+            return;
+        }
+
+        $oldPath = (string) ($user->notification_sound_path ?? '');
+        $originalName = $this->personalNotificationSoundUpload->getClientOriginalName();
+        $user->forceFill([
+            'notification_sound' => 'personal',
+            'notification_sound_path' => $path,
+            'notification_sound_name' => $originalName,
+        ])->save();
+
+        if (str_starts_with($oldPath, $directory . '/')) {
+            Storage::disk('local')->delete($oldPath);
+        }
+
+        $this->personalNotificationSoundName = $originalName;
+        $this->notificationSoundChoice = 'personal';
+        $this->personalNotificationSoundUpload = null;
+        $this->dispatch('notification-sound-choice-updated', choice: 'personal');
+    }
+
+    /** Delete this operator's custom file and fall back to the shared sound. */
+    public function clearPersonalNotificationSound(): void
+    {
+        $user = Auth::user();
+        if ($user === null) {
+            return;
+        }
+
+        $oldPath = (string) ($user->notification_sound_path ?? '');
+        $directory = 'notification-sounds/users/' . $user->id;
+        $choice = $user->notification_sound === 'personal' ? 'shared' : $user->notification_sound;
+
+        $user->forceFill([
+            'notification_sound' => $choice,
+            'notification_sound_path' => null,
+            'notification_sound_name' => null,
+        ])->save();
+
+        if (str_starts_with($oldPath, $directory . '/')) {
+            Storage::disk('local')->delete($oldPath);
+        }
+
+        $this->personalNotificationSoundName = '';
+        $this->notificationSoundChoice = $choice === 'builtin' ? 'builtin' : 'shared';
+        $this->dispatch('notification-sound-choice-updated', choice: $this->notificationSoundChoice);
     }
 
     /**

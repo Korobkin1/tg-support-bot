@@ -72,14 +72,19 @@
     </x-admin.card>
     @endif
 
-    {{-- Card: Notifications & sound — browser-level preferences (no DB) --}}
+    {{-- Card: Notifications and per-user sound preferences --}}
     <x-admin.card title="Оповещения о новых сообщениях" class="mt-6">
         <div
+            x-on:notification-sound-choice-updated.window="onSoundChoiceUpdated($event)"
             x-data="{
             vapidPublicKey: @js($vapidPublicKey),
             notifyPermission: (typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'),
             soundEnabled: (localStorage.getItem('tg-support-sound') !== '0'),
             soundChoice: @js($notificationSoundChoice),
+            onSoundChoiceUpdated(event) {
+                this.soundChoice = event.detail.choice;
+                if (window.tgSupportSound) { window.tgSupportSound.refresh(); }
+            },
             enableNotifications() {
                 if (window.tgSupportSound) { window.tgSupportSound.unlock(); }
                 if (typeof Notification === 'undefined') { return; }
@@ -188,7 +193,33 @@
                         class="block w-full rounded-lg border border-border-light bg-bg-input px-3.5 py-2.5 text-sm text-text-primary outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20 sm:max-w-xs">
                         <option value="shared">Загруженный звук сервера</option>
                         <option value="builtin">Встроенный сигнал</option>
+                        @if($personalNotificationSoundName !== '')
+                            <option value="personal">Мой звук: {{ $personalNotificationSoundName }}</option>
+                        @endif
                     </select>
+                </div>
+
+                <div class="flex flex-col gap-3 border-t border-border-light pt-5 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                        <p class="text-sm font-medium text-text-primary">Ваш личный звук</p>
+                        @if($personalNotificationSoundName !== '')
+                            <p class="mt-0.5 text-xs text-text-secondary">Загружен: {{ $personalNotificationSoundName }}</p>
+                        @else
+                            <p class="mt-0.5 text-xs text-text-secondary">Файл хранится на сервере отдельно для вашей учётной записи. MP3, WAV, OGG или M4A, до 5 МБ.</p>
+                        @endif
+                    </div>
+                    <div class="flex flex-wrap items-center gap-3">
+                        <input type="file" wire:model="personalNotificationSoundUpload" accept="audio/*"
+                            class="block max-w-full text-sm text-text-secondary file:mr-3 file:rounded-lg file:border-0 file:bg-bg-secondary file:px-3 file:py-2 file:text-sm file:font-medium file:text-text-primary" />
+                        <button type="button" wire:click="savePersonalNotificationSound" wire:loading.attr="disabled" wire:target="savePersonalNotificationSound,personalNotificationSoundUpload"
+                            class="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Загрузить мой звук</button>
+                        @if($personalNotificationSoundName !== '')
+                            <button type="button" wire:click="clearPersonalNotificationSound"
+                                class="rounded-lg border border-border-light px-4 py-2 text-sm font-medium text-text-secondary">Удалить мой звук</button>
+                        @endif
+                    </div>
+                    <div wire:loading wire:target="personalNotificationSoundUpload,savePersonalNotificationSound" class="mt-2 text-xs text-text-secondary">Загрузка…</div>
+                    @error('personalNotificationSoundUpload') <p class="mt-2 text-xs text-red-500">{{ $message }}</p> @enderror
                 </div>
 
             </div>

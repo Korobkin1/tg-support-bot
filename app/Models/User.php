@@ -29,6 +29,8 @@ class User extends Authenticatable
         'role',
         'avatar_path',
         'notification_sound',
+        'notification_sound_path',
+        'notification_sound_name',
     ];
 
     /**
