@@ -18,6 +18,9 @@ services:
             - .:/var/www
         networks:
             - pet
+        # Use the internal mail server address instead of public DNS for IMAP/SMTP.
+        extra_hosts:
+            - "mail.zdrav36.ru:10.36.0.95"
         dns:
             - 8.8.8.8
             - 1.1.1.1
@@ -76,6 +79,9 @@ services:
         command: php artisan queue:work --sleep=3 --tries=3 --timeout=90
         networks:
             - pet
+        # Queue jobs send email and must resolve the same internal mail server.
+        extra_hosts:
+            - "mail.zdrav36.ru:10.36.0.95"
         dns:
             - 8.8.8.8
             - 1.1.1.1
@@ -98,6 +104,9 @@ services:
         command: php artisan schedule:work
         networks:
             - pet
+        # The scheduled IMAP poller must reach the internal mail server too.
+        extra_hosts:
+            - "mail.zdrav36.ru:10.36.0.95"
         dns:
             - 8.8.8.8
             - 1.1.1.1

@@ -8,6 +8,12 @@
 
     window.tgSupportSound = {
         unlock: function () { audio.load(); },
+        refresh: function () {
+            audio.pause();
+            audio.currentTime = 0;
+            audio.src = @json(route('admin.notification-sound')) + '?v=' + Date.now();
+            audio.load();
+        },
         playSelected: function () {
             try {
                 audio.pause();

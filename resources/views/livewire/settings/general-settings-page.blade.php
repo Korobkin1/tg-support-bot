@@ -79,6 +79,7 @@
             vapidPublicKey: @js($vapidPublicKey),
             notifyPermission: (typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'),
             soundEnabled: (localStorage.getItem('tg-support-sound') !== '0'),
+            soundChoice: @js($notificationSoundChoice),
             enableNotifications() {
                 if (window.tgSupportSound) { window.tgSupportSound.unlock(); }
                 if (typeof Notification === 'undefined') { return; }
@@ -109,6 +110,12 @@
             },
             playSound() {
                 if (window.tgSupportSound) { window.tgSupportSound.unlock(); window.tgSupportSound.playSelected(); }
+            },
+            saveSoundChoice(value) {
+                this.soundChoice = value;
+                $wire.setNotificationSoundChoice(value).then(() => {
+                    if (window.tgSupportSound) { window.tgSupportSound.refresh(); }
+                });
             }
         }">
             <p class="mb-5 text-sm text-text-secondary">
@@ -164,6 +171,24 @@
                             </span>
                         </label>
                     </div>
+                </div>
+
+                <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                        <p class="text-sm font-medium text-text-primary">Звук для вашей учётной записи</p>
+                        <p class="mt-0.5 text-xs text-text-secondary">
+                            @if($notificationSoundName !== '')
+                                Каждый оператор выбирает звук отдельно.
+                            @else
+                                Серверный звук пока не загружен; будет звучать встроенный.
+                            @endif
+                        </p>
+                    </div>
+                    <select x-model="soundChoice" x-on:change="saveSoundChoice($event.target.value)"
+                        class="block w-full rounded-lg border border-border-light bg-bg-input px-3.5 py-2.5 text-sm text-text-primary outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20 sm:max-w-xs">
+                        <option value="shared">Загруженный звук сервера</option>
+                        <option value="builtin">Встроенный сигнал</option>
+                    </select>
                 </div>
 
             </div>

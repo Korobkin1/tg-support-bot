@@ -28,6 +28,7 @@ class User extends Authenticatable
         'password',
         'role',
         'avatar_path',
+        'notification_sound',
     ];
 
     /**

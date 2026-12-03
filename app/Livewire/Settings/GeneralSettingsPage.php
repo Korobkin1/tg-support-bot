@@ -52,6 +52,9 @@ class GeneralSettingsPage extends Component
 
     public string $notificationSoundName = '';
 
+    /** @var string Per-user notification sound choice: shared server file or built-in sound. */
+    public string $notificationSoundChoice = 'shared';
+
     /**
      * Load current values from SettingsService on mount.
      */
@@ -61,6 +64,23 @@ class GeneralSettingsPage extends Component
         $this->group_id = (string) ($settings->get('telegram.group_id') ?? '');
         $this->vapidPublicKey = (string) ($settings->get('webpush.vapid_public_key') ?? '');
         $this->notificationSoundName = (string) ($settings->get('notifications.sound_name') ?? '');
+        $this->notificationSoundChoice = Auth::user()?->notification_sound === 'builtin' ? 'builtin' : 'shared';
+    }
+
+    /** Save the current operator's sound choice without changing other users' preference. */
+    public function setNotificationSoundChoice(string $choice): void
+    {
+        if (! in_array($choice, ['shared', 'builtin'], true)) {
+            return;
+        }
+
+        $user = Auth::user();
+        if ($user === null) {
+            return;
+        }
+
+        $user->forceFill(['notification_sound' => $choice])->save();
+        $this->notificationSoundChoice = $choice;
     }
 
     /**

@@ -12,6 +12,10 @@ class NotificationSoundController
 {
     public function __invoke(SettingsService $settings): Response
     {
+        if (request()->user()?->notification_sound !== 'shared') {
+            return redirect()->to(asset('sounds/notification.wav'));
+        }
+
         $path = (string) ($settings->get('notifications.sound_path') ?? '');
 
         if (! preg_match('/^notification-sounds\/[A-Za-z0-9._-]+$/', $path) || ! Storage::disk('local')->exists($path)) {
